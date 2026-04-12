@@ -9,23 +9,14 @@
 //------------------------------------------------
 //--- constants and state
 
-//--- input buffers
-#define SCRIPT_BUFFER_SIZE 32767
-// #define SCRIPT_BUFFER_SIZE 16383
-//  extra byte for null terminator
-//static char script_buf[SCRIPT_BUFFER_SIZE + 1];
-static char *script_buf;
-static uint32_t script_rx_pos = 0;
-static char filename[256] = "init.lua";
-
-// FIXME: made the buffer huge for import/export flash via prints
-// could more sensibly do this at a lower level and save RAM
-// FIXED?? this isn't necessary, linebuffer is for repl only, file stuff is managed with another buffer that is malloc'd. idk what a sensible linebuffer size is though, so 512 seems fine
-// FIXME: choose linebuffer size sensibly!
-//#define LINE_BUFFER_SIZE 16383
-#define LINE_BUFFER_SIZE 512
+#define LINE_BUFFER_SIZE 256
 static char line_buf[LINE_BUFFER_SIZE + 1];
 static uint32_t line_buf_pos = 0;
+
+static uint32_t script_rx_pos = 0;
+static char filename[256] = "init.lua";
+static char buffer[LINE_BUFFER_SIZE + 1];
+static lfs_file_t temp_file;
 
 //--- other state
 bool in_rx_script = false;
@@ -82,73 +73,68 @@ bool handle_command(char cmd) {
     break;
 
   case REPL_CMD_START_DATA:
-    script_buf = malloc(SCRIPT_BUFFER_SIZE + 1);
-    if(script_buf == NULL) {
-      serial("-- memory allocation fail!\r\n");
-    } else {
+    if(fs_file_open(&temp_file, ".tmp", LFS_O_CREAT | LFS_O_WRONLY) == 0) {
       in_rx_script = true;
       script_rx_pos = 0;
       serial("-- receiving data\r\n");
+    } else {
+      serial("-- fail: start data\r\n");
     }
+
     break;
 
   case REPL_CMD_END_FILENAME:
     if(in_rx_script) {
-      script_buf[script_rx_pos] = '\0';
+      fs_file_close(&temp_file);
+      fs_remove(".tmp");
       if (script_rx_pos < 1) {
         serial("-- no data received\r\n");
       } else {
         // need to strip the \r\n
-        script_buf[script_rx_pos] = '\0';
+        buffer[script_rx_pos] = '\0';
         uint8_t i = (uint8_t)script_rx_pos;
         while (i > 0 &&
-               (script_buf[i - 1] == '\r' || script_buf[i - 1] == '\n')) {
+               (buffer[i - 1] == '\r' || buffer[i - 1] == '\n')) {
           i--;
-          script_buf[i] = '\0';
+          buffer[i] = '\0';
         }
-        serial("-- set filename: %s\r\n", script_buf);
+        serial("-- set filename: %s\r\n", buffer);
         // test if filename is ok
         const int flags = LFS_O_CREAT | LFS_O_WRONLY;
         lfs_file_t file;
-        if (fs_file_open(&file, script_buf, flags) == 0) {
+        if (fs_file_open(&file, buffer, flags) == 0) {
           fs_file_close(&file);
-          if(fs_file_size(&file)==0) fs_remove(script_buf);
-          strcpy(filename, script_buf);
+          if(fs_file_size(&file)==0) fs_remove(buffer);
+          strcpy(filename, buffer);
         } else {
           serial("-- bad filename!\r\n");
         }
       }
       reset_script_rx();
-      free(script_buf);
     } else {
-      serial("-- file name end without start");
+      serial("-- file name end without start\r\n");
     }
     break;
 
   case REPL_CMD_END_WRITE:
     if(in_rx_script) {
       serial("-- write file\r\n");
-      script_buf[script_rx_pos] = '\0';
+      fs_file_close(&temp_file);
       if (script_rx_pos < 1) {
         serial("-- no data received\r\n");
+        fs_remove(".tmp");
       } else {
-        // test compilation of received script, print any errors
-        if (vm_test_script(script_buf)) {
-          lfs_file_t file;
-          if (fs_file_open(&file, filename, LFS_O_CREAT | LFS_O_WRONLY) == 0) {
-            // +1 to write \0
-            fs_file_write(&file, script_buf, strlen(script_buf) + 1);
-            fs_file_close(&file);
-            serial("-- file written: %s\r\n", filename);
-          } else {
-            serial("-- file write fail!\r\n");
-          }
+        // test compilation, write on success
+        if (vm_test_file(".tmp")) {
+          fs_remove(filename);
+          fs_rename(".tmp", filename);
+          serial("-- file written: %s\r\n", filename);
         } else {
           serial("-- compilation fail!\r\n");
+          fs_remove(".tmp");
         }
       }
       reset_script_rx();
-      free(script_buf);
     } else {
       serial("-- file write end without start");
     }
@@ -158,6 +144,7 @@ bool handle_command(char cmd) {
     serial("-- filename: %s\r\n", filename);
     break;
 
+  // FIXME: this could be done line by line instad of full buffer
   case REPL_CMD_PRINT:
     lfs_file_t rfile;
     if (fs_file_open(&rfile, filename, LFS_O_RDONLY) == 0) {
@@ -201,14 +188,13 @@ void repl_handle_byte(uint8_t b) {
       // not a command
       if (in_rx_script) {
         // add line to script buffer
-        if (script_rx_pos + line_buf_pos < (SCRIPT_BUFFER_SIZE - 1)) {
-          memcpy(script_buf + script_rx_pos, line_buf, line_buf_pos);
-          script_buf[script_rx_pos + line_buf_pos] = '\n';
+        if (script_rx_pos + line_buf_pos < (LINE_BUFFER_SIZE)) {
+          memcpy(buffer + script_rx_pos, line_buf, line_buf_pos);
+          buffer[script_rx_pos + line_buf_pos] = '\n';
           script_rx_pos += line_buf_pos + 1;
-        } else {
-          serial("-- script buffer full!\r\n");
-          reset_script_rx();
         }
+        fs_file_write(&temp_file, line_buf, line_buf_pos);
+        fs_file_write(&temp_file, "\n", 1);
       } else {
         // compile and execute the line as lua source, printing any errors
         line_buf[line_buf_pos] = '\0';
