@@ -121,10 +121,14 @@ char **fs_get_file_list(uint32_t *num_files) {
       if (info.type == LFS_TYPE_REG) {
         if (num_files_found == 0) {
           file_list = malloc(sizeof(char *));
+          if(file_list==NULL) {
+            serial("malloc fail!\r\n");
+          }
         } else {
           char **tmp =
               realloc(file_list, sizeof(char *) * (num_files_found + 1));
           if (tmp == NULL) {
+            serial("realloc fail!\r\n");
             // realloc has failed; we are out of memory or something
             // i think best we can do is return what we have and avoid leaking
             break;
@@ -133,6 +137,9 @@ char **fs_get_file_list(uint32_t *num_files) {
         }
 
         file_list[num_files_found] = malloc(strlen(info.name) + 1);
+        if(file_list[num_files_found]==NULL) {
+          serial("malloc fail!\r\n");
+        }
         strcpy(file_list[num_files_found], info.name);
         num_files_found += 1;
       }

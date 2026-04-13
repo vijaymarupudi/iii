@@ -151,6 +151,10 @@ bool handle_command(char cmd) {
       const unsigned int sz = (unsigned int)fs_file_size(&rfile);
       if (sz > 0) {
         char *buf = malloc(sz + 1);
+        if (buf == NULL) {
+          serial("malloc fail!\r\n");
+          break;
+        }
         buf[sz] = 0;
         fs_file_read(&rfile, buf, sz);
         serial(buf);
