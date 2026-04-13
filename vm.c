@@ -202,6 +202,11 @@ static int l_fs_read_file(lua_State *l) {
   if (fs_file_open(&file, path, flags) == 0) {
     const unsigned int sz = (unsigned int)fs_file_size(&file);
     char *buf = malloc(sz + 1);
+    if (buf == NULL) {
+      serial("malloc fail!\r\n");
+      lua_pushnil(l);
+      return 0;
+    }
     buf[sz] = 0;
     fs_file_read(&file, buf, sz);
     fs_file_close(&file);
@@ -217,8 +222,12 @@ static int l_fs_read_file(lua_State *l) {
 // interpret it as lua code, returning the result
 static int l_fs_run_file(lua_State *l) {
   const char *path = lua_tostring(l, 1);
-  const int flags = LFS_O_RDONLY;
-  lfs_file_t file;
+  if (!vm_run_file_stream(path)) {
+    lua_pushnil(l);
+    return 0;
+  }
+  return 1;
+/*
   if (fs_file_open(&file, path, flags) == 0) {
     const unsigned int sz = (unsigned int)fs_file_size(&file);
     char *buf = malloc(sz + 1);
@@ -242,6 +251,7 @@ static int l_fs_run_file(lua_State *l) {
     lua_pushnil(l);
   }
   return 0;
+*/
 }
 
 static int l_fs_write_file(lua_State *l) {
@@ -382,6 +392,9 @@ void vm_init(bool run_script) {
     // const unsigned int sz = (unsigned int)strlen(lua_init_code());
     const unsigned int sz = (unsigned int)strlen((const char *)lib_lua_data);
     char *buf = malloc(sz + 1);
+    if (buf == NULL) {
+      serial("malloc fail! (THIS SHOULD NEVER HAPPEN)\r\n");
+    }
     // strcpy(buf,lua_init_code());
     strcpy(buf, (const char *)lib_lua_data);
     buf[sz] = 0;
